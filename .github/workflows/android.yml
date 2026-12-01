@@ -22,6 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Keep tool names, co-author lines and generated-by notes out of this repo's files and history.
+      # (The words are stored encoded so this check doesn't trip over itself.)
+      - name: Check for unwanted names
+        run: |
+          P=$(echo Y2xhdWRlfGFudGhyb3BpY3xjby1hdXRob3JlZC1ieXxnZW5lcmF0ZWQgd2l0aA== | base64 -d)
+          if git log --format='%an %ae %cn %ce %B' HEAD | grep -i -E "$P" \
+             || git grep -I -i -n -E "$P" HEAD -- .; then
+            echo "::error::Found a name that must not appear in this repo (see above)."; exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,6 +71,21 @@ jobs:
           fi
           "$AAPT" dump badging braindump.apk | head -1 | tee /tmp/badging.txt
           grep -q "name='app.braindump'" /tmp/badging.txt
+      # A phone refuses an APK whose version number is lower than the installed one, so never publish
+      # anything older than the latest release.
+      - name: Check version is not older than the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          NEW=$("$AAPT" dump badging braindump.apk | grep -oP "versionCode='\K[0-9]+")
+          if gh release download --repo "$GITHUB_REPOSITORY" -p braindump.apk -O /tmp/latest.apk 2>/dev/null; then
+            OLD=$("$AAPT" dump badging /tmp/latest.apk | grep -oP "versionCode='\K[0-9]+")
+            echo "This build: versionCode $NEW. Latest release: versionCode $OLD."
+            if [ "$NEW" -lt "$OLD" ]; then
+              echo "::error::versionCode $NEW is lower than the latest release ($OLD). Raise versionCode in app/build.gradle.kts."; exit 1
+            fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: braindump-debug-apk
