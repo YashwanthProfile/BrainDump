@@ -47,6 +47,24 @@ fun styled(text: String, quoteInk: Color): AnnotatedString {
     }
 }
 
+enum class InlineMark { Bold, Italic, Highlight, Quote, Faint }
+
+/** Where each style goes while writing: the words get the style, the markers around them are faint. End is exclusive. */
+fun inlineMarks(raw: String): List<Triple<InlineMark, Int, Int>> {
+    val out = mutableListOf<Triple<InlineMark, Int, Int>>()
+    inline.findAll(raw).forEach { m ->
+        val g = m.groupValues
+        val a = m.range.first; val b = m.range.last + 1
+        when {
+            g[1].isNotEmpty() -> { out += Triple(InlineMark.Bold, a + 2, b - 2); out += Triple(InlineMark.Faint, a, a + 2); out += Triple(InlineMark.Faint, b - 2, b) }
+            g[2].isNotEmpty() -> { out += Triple(InlineMark.Highlight, a + 2, b - 2); out += Triple(InlineMark.Faint, a, a + 2); out += Triple(InlineMark.Faint, b - 2, b) }
+            g[3].isNotEmpty() -> { out += Triple(InlineMark.Italic, a + 1, b - 1); out += Triple(InlineMark.Faint, a, a + 1); out += Triple(InlineMark.Faint, b - 1, b) }
+            else -> out += Triple(InlineMark.Quote, a, b)
+        }
+    }
+    return out
+}
+
 /** For writing: markers stay (faint) so the cursor behaves; the words already look styled. */
 class InlineStyleTransformation(private val faint: Color, private val quoteInk: Color) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -54,16 +72,14 @@ class InlineStyleTransformation(private val faint: Color, private val quoteInk: 
         if (!inline.containsMatchIn(raw)) return TransformedText(text, OffsetMapping.Identity)
         val out = buildAnnotatedString {
             append(raw)
-            val dim = SpanStyle(color = faint)
-            inline.findAll(raw).forEach { m ->
-                val g = m.groupValues
-                val r = m.range
-                when {
-                    g[1].isNotEmpty() -> { addStyle(boldStyle, r.first + 2, r.last - 1); addStyle(dim, r.first, r.first + 2); addStyle(dim, r.last - 1, r.last + 1) }
-                    g[2].isNotEmpty() -> { addStyle(markStyle, r.first + 2, r.last - 1); addStyle(dim, r.first, r.first + 2); addStyle(dim, r.last - 1, r.last + 1) }
-                    g[3].isNotEmpty() -> { addStyle(italicStyle, r.first + 1, r.last); addStyle(dim, r.first, r.first + 1); addStyle(dim, r.last, r.last + 1) }
-                    else -> addStyle(quoteStyle(quoteInk), r.first, r.last + 1)
-                }
+            inlineMarks(raw).forEach { (k, a, b) ->
+                addStyle(when (k) {
+                    InlineMark.Bold -> boldStyle
+                    InlineMark.Italic -> italicStyle
+                    InlineMark.Highlight -> markStyle
+                    InlineMark.Quote -> quoteStyle(quoteInk)
+                    InlineMark.Faint -> SpanStyle(color = faint)
+                }, a, b)
             }
         }
         return TransformedText(out, OffsetMapping.Identity)
@@ -87,7 +103,7 @@ fun toggleWrap(v: androidx.compose.ui.text.input.TextFieldValue, mark: String): 
 fun plainText(s: String): String = s.lines().filterNot { photoLine.matches(it) }.joinToString("\n")
     .replace("**", "").replace("==", "").replace(Regex("(?<![\\w_])_(?!\\s)(.+?)(?<!\\s)_(?![\\w_])"), "$1")
 
-val photoLine = Regex("^\\[\\[photo:([A-Za-z0-9-]+)]]$")
+val photoLine = app.braindump.data.PhotoMarkers.line
 
 @Composable
 fun rememberInlineTransformation(faint: Color, quoteInk: Color) = remember(faint, quoteInk) { InlineStyleTransformation(faint, quoteInk) }

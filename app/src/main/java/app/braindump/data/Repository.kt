@@ -2,12 +2,19 @@ package app.braindump.data
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Single entry point for reads and writes, shared by the UI and the notification receivers. */
 class Repository private constructor(private val context: Context) {
     private val db = AppDatabase.get(context)
     val settings = SettingsStore(context)
+
+    /** For saves that must finish even if the screen that started them closes. */
+    val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun entries(date: String) = db.entries().forDate(date)
     fun threads() = db.threads().all()
@@ -38,6 +45,7 @@ class Repository private constructor(private val context: Context) {
     suspend fun lastLogAt(): Long? = db.entries().lastCreatedAt()
     fun day(date: String) = db.days().get(date)
     fun dayPhotos(date: String) = db.attachments().forOwner("day", date)
+    fun dayPhotosWithRemoved(date: String) = db.attachments().allForDay(date)
     fun entryPhotos(date: String) = db.attachments().entryPhotosForDate(date)
     fun ideas() = db.ideas().all()
     fun recentSleep(limit: Int = 14) = db.sleep().recent(limit)
@@ -139,7 +147,38 @@ class Repository private constructor(private val context: Context) {
 
     suspend fun saveDayNotes(date: String, notes: String) {
         val day = db.days().getOnce(date) ?: Day(date)
-        db.days().upsert(day.copy(notes = notes, updatedAt = System.currentTimeMillis()))
+        val now = System.currentTimeMillis()
+        db.days().upsert(day.copy(notes = notes, updatedAt = now))
+        // Photos follow the writing: one taken out is set aside (not deleted), one put back is restored.
+        val used = PhotoMarkers.ids(notes).toSet()
+        db.attachments().allForDayOnce(date).forEach { a ->
+            if (a.id in used && a.removedAt != null) db.attachments().upsert(a.copy(removedAt = null))
+            else if (a.id !in used && a.removedAt == null) db.attachments().upsert(a.copy(removedAt = now))
+        }
+    }
+
+    /**
+     * A photo pasted in from another day gets its own copy here, so each day keeps its photo
+     * even if the other one is changed or deleted later.
+     */
+    suspend fun copyPhotoToDay(fromId: String, date: String, newId: String) = withContext(Dispatchers.IO) {
+        val src = db.attachments().get(fromId) ?: return@withContext
+        val from = File(context.filesDir, src.filePath)
+        if (!from.exists()) return@withContext
+        val name = "${newId()}.${from.extension.ifEmpty { "jpg" }}"
+        from.copyTo(File(File(context.filesDir, "media").apply { mkdirs() }, name))
+        db.attachments().upsert(Attachment(id = newId, ownerType = "day", ownerId = date, filePath = "media/$name", mime = src.mime))
+    }
+
+    /** Photos taken out of a write-up more than [days] days ago are deleted for good. */
+    suspend fun purgeRemovedPhotos(days: Int = 30) = withContext(Dispatchers.IO) {
+        db.attachments().removedBefore(System.currentTimeMillis() - days * 86_400_000L).forEach { deletePhoto(it) }
+    }
+
+    /** Copies a photo out of the app to a place you picked (Downloads, Pictures…). */
+    suspend fun savePhotoTo(attachment: Attachment, target: Uri) = withContext(Dispatchers.IO) {
+        context.contentResolver.openOutputStream(target)?.use { out -> fileFor(attachment).inputStream().use { it.copyTo(out) } }
+            ?: error("couldn't open the file")
     }
 
     suspend fun saveDayTitle(date: String, title: String) {

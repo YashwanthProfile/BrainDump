@@ -12,6 +12,11 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# SHA-256 of BrainDump's signing certificate. Every release is signed with it, so a new APK installs
+# over the old one and keeps your entries. The build stops if an APK is ever signed with anything else.
+env:
+  EXPECTED_CERT_SHA256: 5705786a3d8c0fc5794b6cab6e07762a83fcb1aab17a211e529698daf9c7d916
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -41,27 +46,76 @@ jobs:
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" screenshots
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk braindump.apk
+      # Check the APK the way a phone does before anyone can download it: a valid signature, the same
+      # key as every earlier release, and the right package.
+      - name: Verify APK
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs braindump.apk | tee /tmp/verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
+          CERT=$(grep -m1 'certificate SHA-256 digest' /tmp/verify.txt | awk '{print $NF}')
+          if [ "$CERT" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK is signed with $CERT, not the BrainDump key. It would not install over the app."; exit 1
+          fi
+          "$AAPT" dump badging braindump.apk | head -1 | tee /tmp/badging.txt
+          grep -q "name='app.braindump'" /tmp/badging.txt
       - uses: actions/upload-artifact@v4
         with:
           name: braindump-debug-apk
           path: braindump.apk
-      # main -> a numbered release (v + versionName), marked as the latest one.
-      #   Same version again? The APK on that release is replaced.
-      #   Download link that always works: releases/latest/download/braindump.apk
-      # any other branch -> one "preview" pre-release that gets overwritten.
+
+  # main -> a numbered release (v + versionName), marked as the latest one.
+  #   Download link that always works: releases/latest/download/braindump.apk
+  # any other branch -> one "preview" pre-release.
+  # Releases are published one at a time, and an APK is only replaced once the new one is fully
+  # uploaded, so a download that is under way never gets cut off or mixed up with another build.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: app/build.gradle.kts
+      - uses: actions/download-artifact@v4
+        with:
+          name: braindump-debug-apk
       - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           if [ "${GITHUB_REF_NAME}" = "main" ]; then
-            TAG="v${VERSION}"
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" braindump.apk --clobber
-            else
-              gh release create "$TAG" braindump.apk --target "$GITHUB_SHA" --title "BrainDump ${VERSION}" --notes "BrainDump ${VERSION}" --latest
-            fi
+            TAG="v${VERSION}"; TITLE="BrainDump ${VERSION}"; PRE=false; LATEST=true
           else
-            gh release delete preview --yes --cleanup-tag || true
-            gh release create preview braindump.apk --target "$GITHUB_SHA" --title "BrainDump preview" --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}." --prerelease
+            TAG=preview; TITLE="BrainDump preview"; PRE=true; LATEST=false
           fi
+          SUM=$(sha256sum braindump.apk | cut -d' ' -f1)
+          SIZE=$(stat -c %s braindump.apk)
+          NOTES=$(printf '%s\n\nbraindump.apk: %s bytes, SHA-256 %s' "$TITLE" "$SIZE" "$SUM")
+
+          # Point the tag at this build, creating the release the first time.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null \
+            || gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --title "$TITLE" --notes "$NOTES" --prerelease="$PRE" --latest="$LATEST"
+
+          # Upload under a temporary name, then swap it in.
+          cp braindump.apk "braindump-$GITHUB_RUN_ID.apk"
+          gh release upload "$TAG" "braindump-$GITHUB_RUN_ID.apk" --clobber
+          REL=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .id)
+          NEW=$(gh api "repos/$GH_REPO/releases/$REL/assets" --jq ".[] | select(.name==\"braindump-$GITHUB_RUN_ID.apk\") | .id")
+          [ "$(gh api "repos/$GH_REPO/releases/assets/$NEW" --jq .size)" = "$SIZE" ]
+          for OLD in $(gh api "repos/$GH_REPO/releases/$REL/assets" --jq ".[] | select(.id != $NEW) | .id"); do
+            gh api -X DELETE "repos/$GH_REPO/releases/assets/$OLD"
+          done
+          gh api -X PATCH "repos/$GH_REPO/releases/assets/$NEW" -f name=braindump.apk >/dev/null
+          gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease="$PRE" --latest="$LATEST"
+
+          # Download it back and check it is byte for byte the APK that was verified.
+          mkdir /tmp/check && gh release download "$TAG" -p braindump.apk -D /tmp/check
+          echo "$SUM  /tmp/check/braindump.apk" | sha256sum -c -

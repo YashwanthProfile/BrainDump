@@ -66,7 +66,9 @@ class ScreenshotTest {
         repo.addEntry(lines[1], at(today, 11, 15))
         repo.addEntry(lines[2], at(today, 13, 30))
         val y = today.minusDays(1)
-        repo.saveDayNotes(y.toString(), "A **quiet, good day**. I noticed I'm ==calmer== when I start without the phone. Want to keep that going this week, and maybe sleep before midnight for once. Someone once told me \"slow mornings make good days\" and I'm starting to believe it.\n\nThis week:\n1. No phone before breakfast\n2. Walk after lunch\n3. Bed by 11:30")
+        val photo = samplePhoto()
+        val photoId = repo.addDayPhoto(y.toString(), android.net.Uri.fromFile(photo))!!
+        repo.saveDayNotes(y.toString(), "A **quiet, good day**. I noticed I'm ==calmer== when I start without the phone. Someone once told me \"slow mornings make good days\" and I'm starting to believe it.\n[[photo:$photoId|80]]\nThis week:\n1. No phone before breakfast\n2. Walk after lunch\n3. Bed by 11:30")
         repo.addEntry("Woke up at 7 without an alarm, first time in weeks.", at(y, 7, 5))
         repo.addEntry("Morning run, 4 km along the river. Legs heavy but happy.", at(y, 7, 50))
         repo.addEntry("Two hours of deep work, phone in the other room.", at(y, 10, 30))
@@ -88,6 +90,23 @@ class ScreenshotTest {
         repo.saveDayTitle(today.minusDays(9).toString(), "Rainy Sunday, slow reading")
     }
 
+    /** A made-up "photo" (a sunset), drawn here so no real picture is needed. */
+    private fun samplePhoto(): java.io.File {
+        val w = 1200; val h = 900
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, h * 0.7f, 0xFF3B4A7A.toInt(), 0xFFF2A07B.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        p.shader = null
+        p.color = 0xFFFFE3A3.toInt(); c.drawCircle(w * 0.62f, h * 0.62f, 110f, p)
+        p.color = 0xFF2B3A55.toInt(); c.drawRect(0f, h * 0.7f, w.toFloat(), h.toFloat(), p)
+        p.color = 0x55FFE3A3; c.drawRect(w * 0.5f, h * 0.72f, w * 0.74f, h * 0.74f, p); c.drawRect(w * 0.54f, h * 0.77f, w * 0.7f, h * 0.785f, p)
+        val f = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "sunset.jpg")
+        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        return f
+    }
+
     @Test
     fun screens() {
         val repo = Repository.get(ApplicationProvider.getApplicationContext())
@@ -97,6 +116,7 @@ class ScreenshotTest {
         val emptyId = runBlocking { repo.startThread("Moving to a new city", "", "") }
         var mode by mutableStateOf(ThemeMode.LIGHT)
         var screen by mutableStateOf("journal")
+        var editor: WriteUpController? = null
         compose.setContent {
             BrainDumpTheme(mode) {
                 androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
@@ -113,17 +133,20 @@ class ScreenshotTest {
                         "thread-empty" -> ThreadScreen(repo, emptyId, {})
                         "thread-empty-edit" -> ThreadScreen(repo, emptyId, {}, startEditing = true)
                         "search" -> SearchScreen(repo, {}, {}, initialQuery = "lake")
-                        "day-edit" -> DayScreen(repo, yesterday, {}, startEditing = true)
+                        "day-edit", "day-edit-photo", "day-edit-all" -> DayScreen(repo, yesterday, {}, startEditing = true, editorHook = { editor = it })
                     }
                 }
             }
         }
-        val shots = listOf("journal", "month", "day", "day-edit", "search", "threads", "threads-hidden", "threads-select", "new-thread", "thread", "thread-edit", "thread-empty", "thread-empty-edit")
+        val shots = listOf("journal", "month", "day", "day-edit", "day-edit-photo", "day-edit-all", "search", "threads", "threads-hidden", "threads-select", "new-thread", "thread", "thread-edit", "thread-empty", "thread-empty-edit")
         for (m in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             for (s in shots) {
                 if (s == "threads-hidden") app.braindump.ui.HiddenLock.unlocked = true
                 mode = m; screen = s
                 settle()
+                // Tap-to-select a photo (corner handle + size bar), and Select all (the photo is part of it).
+                if (s == "day-edit-photo") { compose.runOnUiThread { editor?.selectPhotoAt(0) }; settle() }
+                if (s == "day-edit-all") { compose.runOnUiThread { editor?.selectAll() }; settle() }
                 compose.onRoot().captureRoboImage("build/screenshots/${m.name.lowercase()}-$s.png")
             }
         }

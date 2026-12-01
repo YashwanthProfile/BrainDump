@@ -40,7 +40,8 @@ object Exporter {
             if (journal) {
                 val days = repo.daysBetween("0000-01-01", "9999-12-31").first()
                 val entries = repo.entriesBetween("0000-01-01", "9999-12-31").first()
-                val photos = repo.allAttachments()
+                // Photos taken out of a write-up (kept a while for undo) aren't part of the journal.
+                val photos = repo.allAttachments().filter { it.removedAt == null }
                 val entryIds = entries.associateBy { it.id }
                 val dates = (days.filter { it.notes.isNotBlank() || it.title.isNotBlank() }.map { it.date } + entries.map { it.date } +
                     photos.filter { it.ownerType == "day" }.map { it.ownerId }).toSortedSet()
@@ -54,9 +55,14 @@ object Exporter {
                     if (!day?.notes.isNullOrBlank()) {
                         // Photos placed inside the writing stay where you put them.
                         val body = day!!.notes.trim().lines().joinToString("\n") { line ->
-                            val id = Regex("^\\[\\[photo:([A-Za-z0-9-]+)]]$").matchEntire(line.trim())?.groupValues?.get(1)
-                            val a = id?.let { i -> dayPhotos.firstOrNull { it.id == i } }
-                            if (a != null) { placed += a.id; "\n![](../photos/${File(a.filePath).name})\n" } else if (id != null) "" else line
+                            val ref = PhotoMarkers.parse(line)
+                            val a = ref?.let { r -> dayPhotos.firstOrNull { it.id == r.id } }
+                            when {
+                                a == null -> if (ref != null) "" else line
+                                ref!!.width >= 100 -> { placed += a.id; "\n![](../photos/${File(a.filePath).name})\n" }
+                                // A photo you made smaller keeps its size (Markdown viewers understand this HTML).
+                                else -> { placed += a.id; "\n<img src=\"../photos/${File(a.filePath).name}\" width=\"${ref.width}%\">\n" }
+                            }
                         }
                         md.append(body.replace("==", "")).append("\n\n")
                     }

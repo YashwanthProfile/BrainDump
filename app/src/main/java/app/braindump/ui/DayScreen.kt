@@ -9,8 +9,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import app.braindump.data.newId
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -56,12 +59,17 @@ private val dayLong = DateTimeFormatter.ofPattern("d MMMM yyyy")
  * Opens in Read mode so nothing changes by accident; the Edit button bottom-right switches modes.
  */
 @Composable
-fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: Boolean = false) {
+fun DayScreen(
+    repo: Repository, date: String, onBack: () -> Unit, startEditing: Boolean = false,
+    editorHook: ((WriteUpController) -> Unit)? = null,
+) {
     val entries by repo.entries(date).collectAsStateWithLifecycle(emptyList())
     val day by repo.day(date).collectAsStateWithLifecycle(null)
-    val notePhotos by repo.dayPhotos(date).collectAsStateWithLifecycle(emptyList())
+    // Null until loaded, so the editor never starts without knowing the day's photos.
+    val allNotePhotos by repo.dayPhotosWithRemoved(date).collectAsStateWithLifecycle(null)
     val entryPhotos by repo.entryPhotos(date).collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val accent = Hues.Journal
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -71,7 +79,8 @@ fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: 
     var editing by remember { mutableStateOf<Entry?>(null) }
     var adding by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
-    var removingPhoto by remember { mutableStateOf<Attachment?>(null) }
+    var viewing by remember { mutableStateOf<Attachment?>(null) }
+    var savingPhoto by remember { mutableStateOf<Attachment?>(null) }
 
     // Title and write-up are edited locally and saved shortly after typing pauses.
     var title by remember { mutableStateOf<String?>(null) }
@@ -91,11 +100,30 @@ fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: 
         if (t == (day?.title ?: "")) return@LaunchedEffect
         delay(500); repo.saveDayTitle(date, t)
     }
+    // Leaving the page right after typing still saves the last words.
+    val latestNotes by rememberUpdatedState(notes)
+    val latestTitle by rememberUpdatedState(title)
+    val savedDay by rememberUpdatedState(day)
+    DisposableEffect(date) {
+        onDispose {
+            val n = latestNotes; val t = latestTitle
+            if (n != null && n != (savedDay?.notes ?: "")) repo.background.launch { repo.saveDayNotes(date, n) }
+            if (t != null && t != (savedDay?.title ?: "")) repo.background.launch { repo.saveDayTitle(date, t) }
+        }
+    }
 
-    // While editing, the write-up is blocks of text with photos between them.
-    val writeUp = remember(notes == null) { WriteUpState(notes ?: "") }
+    val notePhotos = allNotePhotos.orEmpty().filter { it.removedAt == null }
+    val photoFiles = remember(allNotePhotos) { allNotePhotos.orEmpty().associate { it.id to repo.fileFor(it) } }
     val placed = remember(notes) { photoIds(notes ?: "").toSet() }
     val unplaced = notePhotos.filter { it.id !in placed }
+
+    // While editing, the write-up is one text field with the photos inside it.
+    val editor = remember { WriteUpController() }
+    LaunchedEffect(editor) { editorHook?.invoke(editor) }
+    val adopt: (String) -> String = { id ->
+        if (allNotePhotos.orEmpty().any { it.id == id }) id
+        else newId().also { fresh -> repo.background.launch { repo.copyPhotoToDay(id, date, fresh) } }
+    }
 
     // Pinch with two fingers to make the writing bigger or smaller; it's remembered.
     val savedScale = LocalTextScale.current
@@ -107,20 +135,39 @@ fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: 
     }
     val pickNotePhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
+            // The photo is copied into the app, so it stays even if you delete it from the gallery.
             val id = repo.addDayPhoto(date, uri) ?: return@launch
-            writeUp.insertPhoto(id); notes = writeUp.text()
+            if (editor.isOpen) editor.insertPhoto(id)
+            else notes = (notes ?: "").trimEnd('\n').let { if (it.isEmpty()) "[[photo:$id]]" else "$it\n[[photo:$id]]" }
         }
     }
     val imageOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    val onSaveTarget: (android.net.Uri?) -> Unit = { uri ->
+        val p = savingPhoto
+        savingPhoto = null
+        if (uri != null && p != null) scope.launch {
+            val msg = try { repo.savePhotoTo(p, uri); "Photo saved to ${readableLocation(uri)}" } catch (e: Exception) { "Couldn't save the photo: ${e.message}" }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+    // Saving out goes through the phone's own "save as" screen: no storage permission, nothing leaves the phone.
+    val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg"), onSaveTarget)
+    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png"), onSaveTarget)
+    fun startSave(p: Attachment) {
+        savingPhoto = p
+        val png = p.mime.endsWith("png")
+        val name = "BrainDump-$date-${p.id.take(6)}.${if (png) "png" else "jpg"}"
+        if (png) savePng.launch(name) else saveJpeg.launch(name)
+    }
 
     val d = LocalDate.parse(date)
+    val scroll = rememberScrollState()
 
     androidx.compose.runtime.CompositionLocalProvider(LocalTextScale provides scale) {
     val prose = ProseText.copy(color = MaterialTheme.colorScheme.onSurface)
     Box(Modifier.fillMaxSize().imePadding()) {
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 120.dp),
-            modifier = Modifier.pointerInput(Unit) {
+        Column(
+            Modifier.fillMaxSize().pointerInput(Unit) {
                 awaitEachGesture {
                     var pinched = false
                     do {
@@ -135,107 +182,124 @@ fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: 
                     } while (ev.changes.any { it.pressed })
                     if (pinched) scope.launch { repo.settings.update(repo.settings.current().copy(textScale = scale)) }
                 }
-            },
+            }.verticalScroll(scroll).padding(bottom = 120.dp),
         ) {
-            item {
-                IconButton(onClick = onBack, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
+            IconButton(onClick = onBack, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             // Header: date, then the day's title.
-            item {
-                Column(Modifier.padding(horizontal = 22.dp).padding(top = 4.dp, bottom = 18.dp)) {
-                    Text("${d.format(dayName).uppercase()}  ·  ${d.format(dayLong).uppercase()}", style = MarkText)
-                    Gap(10)
-                    val titleStyle = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, lineHeight = 38.sp)
-                    if (edit) {
-                        PlainField(title ?: "", { title = it }, "Give the day a title", titleStyle.copy(color = MaterialTheme.colorScheme.onSurface), singleLine = true)
-                    } else {
-                        Text(
-                            (title ?: "").ifBlank { d.format(dayLong) },
-                            style = titleStyle,
-                            color = if ((title ?: "").isBlank()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+            Column(Modifier.padding(horizontal = 22.dp).padding(top = 4.dp, bottom = 18.dp)) {
+                Text("${d.format(dayName).uppercase()}  ·  ${d.format(dayLong).uppercase()}", style = MarkText)
+                Gap(10)
+                val titleStyle = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, lineHeight = 38.sp)
+                if (edit) {
+                    PlainField(title ?: "", { title = it }, "Give the day a title", titleStyle.copy(color = MaterialTheme.colorScheme.onSurface), singleLine = true)
+                } else {
+                    Text(
+                        (title ?: "").ifBlank { d.format(dayLong) },
+                        style = titleStyle,
+                        color = if ((title ?: "").isBlank()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
 
             // First: the write-up, read like a blog post.
-            item {
-                Column(Modifier.padding(horizontal = 22.dp)) {
-                    if (edit) {
-                        WriteUpEditor(writeUp, notePhotos, repo, prose, onChange = { notes = writeUp.text() }, onPhotoTap = { removingPhoto = it })
-                    } else if (!notes.isNullOrBlank()) {
-                        WriteUpReader(notes!!, notePhotos, repo, prose)
-                    } else if (unplaced.isEmpty()) {
-                        Text("Nothing written yet. Tap Edit to write about the day.", style = prose.copy(color = quiet.copy(alpha = 0.7f)))
+            Column(Modifier.padding(horizontal = 22.dp)) {
+                val n = notes
+                val photosLoaded = allNotePhotos
+                if (edit && n != null && photosLoaded != null) {
+                    // Photos from before they could sit inside the writing join the end of it, so they can be moved too.
+                    val initial = remember {
+                        val extra = unplaced.joinToString("\n") { "[[photo:${it.id}]]" }
+                        if (extra.isEmpty()) n else if (n.isBlank()) extra else n.trimEnd('\n') + "\n" + extra
                     }
+                    WriteUpEditor(editor, initial, photoFiles, prose, onChange = { notes = it }, adoptPhoto = adopt)
+                } else if (!edit && !n.isNullOrBlank()) {
+                    WriteUpReader(n, allNotePhotos.orEmpty(), repo, prose, onPhotoTap = { viewing = it })
+                } else if (!edit && unplaced.isEmpty()) {
+                    Text("Nothing written yet. Tap Edit to write about the day.", style = prose.copy(color = quiet.copy(alpha = 0.7f)))
                 }
             }
             // Photos from before they could sit inside the writing.
-            items(unplaced, key = { it.id }) { p ->
-                AsyncImage(
-                    model = repo.fileFor(p), contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp).fillMaxWidth().heightIn(max = 340.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .then(if (edit) Modifier.clickable { removingPhoto = p } else Modifier),
-                )
+            if (!edit) unplaced.forEach { p ->
+                WriteUpPhoto(repo.fileFor(p), 100, Modifier.padding(horizontal = 22.dp, vertical = 10.dp)) { viewing = p }
             }
             // The divide between the two halves.
-            item {
-                Row(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalArrangement = Arrangement.Center) {
-                    repeat(3) {
-                        Box(Modifier.padding(horizontal = 6.dp).size(4.dp).clip(CircleShape).background(quiet.copy(alpha = 0.5f)))
-                    }
+            Row(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalArrangement = Arrangement.Center) {
+                repeat(3) {
+                    Box(Modifier.padding(horizontal = 6.dp).size(4.dp).clip(CircleShape).background(quiet.copy(alpha = 0.5f)))
                 }
             }
 
             // Below: the moments, as a timeline.
-            items(entries, key = { it.id }) { e ->
-                Moment(
-                    e, entryPhotos.filter { it.ownerId == e.id }, repo,
-                    onClick = if (edit) ({ editing = e }) else null,
-                    accent = accent,
-                )
-            }
-            item {
-                Row(Modifier.padding(start = 22.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)).clickable { addMenu = true },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Rounded.Add, contentDescription = "Add a moment", tint = accent, modifier = Modifier.size(20.dp)) }
-                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
-                            DropdownMenuItem(text = { Text("Moment") }, onClick = { addMenu = false; adding = true })
-                            DropdownMenuItem(text = { Text("Photo") }, onClick = { addMenu = false; pickMomentPhoto.launch(imageOnly) })
-                        }
-                    }
-                    if (entries.isEmpty()) {
-                        Spacer(Modifier.width(12.dp))
-                        Text("Add what happened today", style = QuietText)
-                    }
+            entries.forEach { e ->
+                key(e.id) {
+                    Moment(
+                        e, entryPhotos.filter { it.ownerId == e.id }, repo,
+                        onClick = if (edit) ({ editing = e }) else null,
+                        onPhotoTap = { viewing = it },
+                        accent = accent,
+                    )
                 }
             }
-
+            Row(Modifier.padding(start = 22.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)).clickable { addMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Add, contentDescription = "Add a moment", tint = accent, modifier = Modifier.size(20.dp)) }
+                    DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                        DropdownMenuItem(text = { Text("Moment") }, onClick = { addMenu = false; adding = true })
+                        DropdownMenuItem(text = { Text("Photo") }, onClick = { addMenu = false; pickMomentPhoto.launch(imageOnly) })
+                    }
+                }
+                if (entries.isEmpty()) {
+                    Spacer(Modifier.width(12.dp))
+                    Text("Add what happened today", style = QuietText)
+                }
+            }
         }
 
-        if (edit) FormatBar(
-            onBold = { writeUp.format("**"); notes = writeUp.text() },
-            onItalic = { writeUp.format("_"); notes = writeUp.text() },
-            onHighlight = { writeUp.format("=="); notes = writeUp.text() },
-            onPhoto = { pickNotePhoto.launch(imageOnly) },
-            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(20.dp),
-        )
-        // Read / Edit switch.
-        ExtendedFloatingActionButton(
-            onClick = { edit = !edit },
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
-            containerColor = if (edit) accent else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (edit) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
-            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
-            icon = { Icon(if (edit) Icons.Rounded.Check else Icons.Rounded.Edit, contentDescription = null) },
-            text = { Text(if (edit) "Done" else "Edit") },
-        )
+        BoxWithConstraints(Modifier.fillMaxWidth().align(Alignment.BottomCenter).navigationBarsPadding()) {
+            val roomy = maxWidth >= 400.dp
+            if (edit) Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 20.dp)) {
+                editor.selectedPhoto?.let { ref ->
+                    PhotoBar(
+                        width = ref.width,
+                        onSize = { editor.resizeSelected(it) },
+                        onSave = { allNotePhotos.orEmpty().firstOrNull { it.id == ref.id }?.let { startSave(it) } },
+                        onRemove = { editor.removeSelectedPhoto() },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                FormatBar(
+                    onBold = { editor.format("**") },
+                    onItalic = { editor.format("_") },
+                    onHighlight = { editor.format("==") },
+                    onPhoto = { pickNotePhoto.launch(imageOnly) },
+                    onUndo = { editor.undo() }, onRedo = { editor.redo() },
+                    canUndo = editor.canUndo, canRedo = editor.canRedo,
+                )
+            }
+            // Read / Edit switch.
+            val fabColor = if (edit) accent else MaterialTheme.colorScheme.surfaceContainerHigh
+            val fabInk = if (edit) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+            val fabMod = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 20.dp)
+            val noLift = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp)
+            if (edit && !roomy) {
+                FloatingActionButton(onClick = { edit = false }, modifier = fabMod, containerColor = fabColor, contentColor = fabInk, elevation = noLift, shape = CircleShape) {
+                    Icon(Icons.Rounded.Check, contentDescription = "Done")
+                }
+            } else {
+                ExtendedFloatingActionButton(
+                    onClick = { edit = !edit },
+                    modifier = fabMod,
+                    containerColor = fabColor, contentColor = fabInk, elevation = noLift,
+                    icon = { Icon(if (edit) Icons.Rounded.Check else Icons.Rounded.Edit, contentDescription = null) },
+                    text = { Text(if (edit) "Done" else "Edit") },
+                )
+            }
+        }
     }
     }
 
@@ -261,19 +325,8 @@ fun DayScreen(repo: Repository, date: String, onBack: () -> Unit, startEditing: 
             adding = false
         }
     }
-    removingPhoto?.let { p ->
-        AlertDialog(
-            onDismissRequest = { removingPhoto = null },
-            text = { Text("Remove this photo?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    writeUp.removePhoto(p.id); if (edit) notes = writeUp.text()
-                    else notes = fromBlocks(toBlocks(notes ?: "").filterNot { it is Block.Photo && it.id == p.id })
-                    scope.launch { repo.deletePhoto(p) }; removingPhoto = null
-                }) { Text("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { removingPhoto = null }) { Text("Keep") } },
-        )
+    viewing?.let { p ->
+        PhotoViewer(repo.fileFor(p), onSave = { startSave(p) }, onDismiss = { viewing = null })
     }
 }
 
@@ -296,7 +349,7 @@ private fun PlainField(value: String, onChange: (String) -> Unit, placeholder: S
 
 /** One moment on the timeline: a dot, a thread to the next, the time, the words and any photo. */
 @Composable
-private fun Moment(e: Entry, photos: List<Attachment>, repo: Repository, onClick: (() -> Unit)?, accent: androidx.compose.ui.graphics.Color) {
+private fun Moment(e: Entry, photos: List<Attachment>, repo: Repository, onClick: (() -> Unit)?, onPhotoTap: (Attachment) -> Unit, accent: androidx.compose.ui.graphics.Color) {
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -316,7 +369,8 @@ private fun Moment(e: Entry, photos: List<Attachment>, repo: Repository, onClick
                 Gap(6)
                 AsyncImage(
                     model = repo.fileFor(p), contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(180.dp).clip(MaterialTheme.shapes.small),
+                    modifier = Modifier.fillMaxWidth().height(180.dp).clip(MaterialTheme.shapes.small)
+                        .then(if (onClick == null) Modifier.clickable { onPhotoTap(p) } else Modifier),
                 )
             }
         }

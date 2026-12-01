@@ -56,13 +56,26 @@ interface DayDao {
 
 @Dao
 interface AttachmentDao {
-    @Query("SELECT * FROM attachment WHERE ownerType = :ownerType AND ownerId = :ownerId ORDER BY createdAt")
+    @Query("SELECT * FROM attachment WHERE ownerType = :ownerType AND ownerId = :ownerId AND removedAt IS NULL ORDER BY createdAt")
     fun forOwner(ownerType: String, ownerId: String): Flow<List<Attachment>>
+
+    /** A day's photos, including ones recently taken out of the write-up (so undo can bring them back). */
+    @Query("SELECT * FROM attachment WHERE ownerType = 'day' AND ownerId = :date ORDER BY createdAt")
+    fun allForDay(date: String): Flow<List<Attachment>>
+
+    @Query("SELECT * FROM attachment WHERE ownerType = 'day' AND ownerId = :date")
+    suspend fun allForDayOnce(date: String): List<Attachment>
+
+    @Query("SELECT * FROM attachment WHERE id = :id")
+    suspend fun get(id: String): Attachment?
+
+    @Query("SELECT * FROM attachment WHERE removedAt IS NOT NULL AND removedAt < :before")
+    suspend fun removedBefore(before: Long): List<Attachment>
 
     @Query("SELECT a.* FROM attachment a JOIN entry e ON a.ownerType = 'entry' AND a.ownerId = e.id WHERE e.date = :date ORDER BY a.createdAt")
     fun entryPhotosForDate(date: String): Flow<List<Attachment>>
 
-    @Query("SELECT * FROM attachment WHERE ownerType = 'day' AND ownerId BETWEEN :from AND :to ORDER BY createdAt")
+    @Query("SELECT * FROM attachment WHERE ownerType = 'day' AND ownerId BETWEEN :from AND :to AND removedAt IS NULL ORDER BY createdAt")
     fun dayPhotosBetween(from: String, to: String): Flow<List<Attachment>>
 
     @Query("SELECT * FROM attachment ORDER BY createdAt")
@@ -232,6 +245,12 @@ interface ThreadDao {
     @Query("DELETE FROM life_thread WHERE id = :id") suspend fun deleteThread(id: String)
 }
 
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE attachment ADD COLUMN removedAt INTEGER")
+    }
+}
+
 val MIGRATION_6_7 = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE life_thread ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
@@ -287,7 +306,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         Meal::class, Workout::class, Exercise::class, ExerciseSet::class, Habit::class, HabitLog::class,
         LifeThread::class, ThreadNote::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -310,7 +329,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "braindump.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { instance = it }
             }
     }
 }

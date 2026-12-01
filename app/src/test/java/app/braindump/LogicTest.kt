@@ -39,30 +39,34 @@ class LogicTest {
 }
 
 class WriteUpTest {
-    @Test fun roundTrip() {
-        val s = "before\n[[photo:abc-1]]\nafter"
-        assertEquals(s, app.braindump.ui.fromBlocks(app.braindump.ui.toBlocks(s)))
-        assertEquals(listOf("abc-1"), app.braindump.ui.photoIds(s))
+    private val M = app.braindump.data.PhotoMarkers
+
+    @Test fun readingSplitsAroundPhotos() {
+        val blocks = app.braindump.ui.toBlocks("before\n[[photo:abc-1|60]]\nafter")
+        assertEquals(3, blocks.size)
+        assertEquals(app.braindump.data.PhotoRef("abc-1", 60), (blocks[1] as app.braindump.ui.Block.Photo).ref)
+        assertEquals(listOf("abc-1"), app.braindump.ui.photoIds("before\n[[photo:abc-1]]\nafter"))
     }
 
-    @Test fun photoGoesWhereTheCursorIs() {
-        val w = app.braindump.ui.WriteUpState("one two")
-        val b = w.blocks[0] as app.braindump.ui.Block.Words
-        w.blocks[0] = app.braindump.ui.Block.Words(b.value.copy(selection = TextRange(3)))
-        w.focused = 0
-        w.insertPhoto("p1")
-        assertEquals("one\n[[photo:p1]]\n two", w.text())
-        w.removePhoto("p1")
-        assertEquals("one\n two", w.text())
+    @Test fun oldMarkersStillWork() = assertEquals(app.braindump.data.PhotoRef("x", 100), M.parse("[[photo:x]]"))
+    @Test fun widthIsKeptInRange() = assertEquals(25, M.parse("[[photo:x|3]]")!!.width)
+    @Test fun fullWidthHasNoNumber() = assertEquals("[[photo:x]]", app.braindump.data.PhotoRef("x", 100).marker)
+
+    @Test fun editorFormRoundTrips() {
+        val s = "Above\n[[photo:p1|60]]\nBelow\n[[photo:p2]]"
+        val (t, photos) = M.toEditor(s)
+        assertEquals("Above\n\uFFFC\nBelow\n\uFFFC", t)
+        val at = photos.toMap()
+        assertEquals(s, M.fromEditor(t) { at[it] })
     }
 
-    @Test fun photoAtEndThenTextBelow() {
-        val w = app.braindump.ui.WriteUpState("hello")
-        w.insertPhoto("p1")
-        val after = w.blocks[2] as app.braindump.ui.Block.Words
-        w.blocks[2] = app.braindump.ui.Block.Words(after.value.copy(text = "below"))
-        assertEquals("hello\n[[photo:p1]]\nbelow", w.text())
+    @Test fun photoAlwaysOnItsOwnLine() {
+        val ref = app.braindump.data.PhotoRef("p")
+        assertEquals("ab\n[[photo:p]]\ncd", M.fromEditor("ab\uFFFCcd") { ref })
     }
+
+    @Test fun unknownObjectCharIsDropped() = assertEquals("ab", M.fromEditor("a\uFFFCb") { null })
+    @Test fun plainTextDropsSizedPhotos() = assertEquals("hi\nthere", app.braindump.ui.plainText("hi\n[[photo:x|50]]\nthere"))
 
     @Test fun boldWrapsAndUnwraps() {
         val v = TextFieldValue("make this bold", TextRange(5, 9))
@@ -80,4 +84,43 @@ class WriteUpTest {
         assertEquals("my_file_name", app.braindump.ui.styled("my_file_name", androidx.compose.ui.graphics.Color.Black).text)
 
     @Test fun plainTextDropsPhotos() = assertEquals("hi\nthere", app.braindump.ui.plainText("hi\n[[photo:x]]\nthere"))
+}
+
+class EditHistoryTest {
+    private val ins = app.braindump.ui.EditHistory.Kind.Insert
+    private val del = app.braindump.ui.EditHistory.Kind.Delete
+
+    @Test fun typingBurstIsOneStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(ins, 100) { "a" }
+        h.record(ins, 200) { "ab" }
+        assertEquals("", h.undo("abc"))
+        assertEquals(false, h.canUndo)
+        assertEquals("abc", h.redo(""))
+    }
+
+    @Test fun pauseStartsNewStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(ins, 5000) { "hello" }
+        assertEquals("hello", h.undo("hello world"))
+        assertEquals("", h.undo("hello"))
+    }
+
+    @Test fun deletingAfterTypingIsNewStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(del, 100) { "abc" }
+        assertEquals("abc", h.undo("ab"))
+    }
+
+    @Test fun checkpointClearsRedo() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.checkpoint("a")
+        h.undo("b")
+        assertEquals(true, h.canRedo)
+        h.checkpoint("a")
+        assertEquals(false, h.canRedo)
+    }
 }
