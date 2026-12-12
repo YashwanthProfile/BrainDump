@@ -102,6 +102,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         lifecycleScope.launch { Alarms.scheduleAll(this@MainActivity, repo.settings.current()) }
+        repo.background.launch { repo.purgeRemovedPhotos() }
         pendingOpen = intent?.getStringExtra(Notifications.EXTRA_OPEN)
 
         setContent {

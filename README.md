@@ -48,6 +48,7 @@ Open it on your phone and tap Install. You might see:
 - **A Play Protect warning**: the app isn't on the Play Store, so Google doesn't know it. Tap *More details → Install anyway*.
 - **No reminders showing up**: let BrainDump send notifications. Some phones also put apps to sleep to save battery, so set BrainDump's battery use to *Unrestricted*.
 - **App lock is greyed out**: set a screen lock on your phone first.
+- **"App not installed" or "package appears to be invalid"**: the download didn't finish, or it is an older version than the one on your phone. Check the file is about 60 MB and is the newest release (each release lists its size and SHA-256), then try again. Don't uninstall BrainDump to get past this, because uninstalling deletes your entries.
 
 To update, install the new APK over the old one. Your entries stay.
 

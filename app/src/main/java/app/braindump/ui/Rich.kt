@@ -73,32 +73,33 @@ private fun nextMarker(m: String): String {
     return m
 }
 
-/** Keeps lists going while typing: Enter continues a list, Enter on an empty item ends it, "- " becomes "• ". */
-fun continueLists(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
-    val c = new.selection.start
-    if (!new.selection.collapsed || new.text.length != old.text.length + 1 || c == 0) return new
-    val typed = new.text[c - 1]
-    val lineStart = new.text.lastIndexOf('\n', c - 2) + 1
+/** One small change to text: replace [start, end) with [insert], then put the cursor at [cursor]. */
+data class TextEdit(val start: Int, val end: Int, val insert: String, val cursor: Int)
+
+/**
+ * Keeps lists going while typing: Enter continues a list, Enter on an empty item ends it, "- " becomes "• ".
+ * [text] is the text right after one character was typed just before [cursor].
+ */
+fun listEdit(oldLength: Int, text: String, cursor: Int, collapsed: Boolean = true): TextEdit? {
+    val c = cursor
+    if (!collapsed || text.length != oldLength + 1 || c <= 0 || c > text.length) return null
+    val typed = text[c - 1]
+    val lineStart = text.lastIndexOf('\n', c - 2) + 1
     if (typed == ' ') {
-        val head = new.text.substring(lineStart, c - 1)
-        if (head.isNotEmpty() && head.trimStart(' ') in setOf("-", "*")) {
-            val t = new.text.substring(0, c - 2) + "•" + new.text.substring(c - 1)
-            return TextFieldValue(t, TextRange(c))
-        }
-        return new
+        val head = text.substring(lineStart, c - 1)
+        return if (head.isNotEmpty() && head.trimStart(' ') in setOf("-", "*")) TextEdit(c - 2, c - 1, "•", c) else null
     }
-    if (typed != '\n') return new
-    val prev = new.text.substring(lineStart, c - 1)
-    val i = listLine.matchEntire(prev) ?: return new
-    val indent = i.groupValues[1]
-    if (i.groupValues[3].isBlank()) {
-        // Empty item: end the list.
-        val t = new.text.substring(0, lineStart) + new.text.substring(c)
-        return TextFieldValue(t, TextRange(lineStart))
-    }
-    val add = indent + nextMarker(i.groupValues[2]) + " "
-    val t = new.text.substring(0, c) + add + new.text.substring(c)
-    return TextFieldValue(t, TextRange(c + add.length))
+    if (typed != '\n') return null
+    val prev = text.substring(lineStart, c - 1)
+    val i = listLine.matchEntire(prev) ?: return null
+    if (i.groupValues[3].isBlank()) return TextEdit(lineStart, c, "", lineStart) // Empty item: end the list.
+    val add = i.groupValues[1] + nextMarker(i.groupValues[2]) + " "
+    return TextEdit(c, c, add, c + add.length)
+}
+
+fun continueLists(old: TextFieldValue, new: TextFieldValue): TextFieldValue {
+    val e = listEdit(old.text.length, new.text, new.selection.start, new.selection.collapsed) ?: return new
+    return TextFieldValue(new.text.replaceRange(e.start, e.end, e.insert), TextRange(e.cursor))
 }
 
 /** A borderless writing field that understands lists. */

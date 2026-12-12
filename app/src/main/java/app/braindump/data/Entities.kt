@@ -43,6 +43,8 @@ data class Attachment(
     val filePath: String,
     val mime: String,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Set when a day photo is taken out of the write-up. Kept for a while so undo and paste elsewhere still work. */
+    val removedAt: Long? = null,
 )
 
 @Entity(tableName = "idea")

@@ -39,30 +39,34 @@ class LogicTest {
 }
 
 class WriteUpTest {
-    @Test fun roundTrip() {
-        val s = "before\n[[photo:abc-1]]\nafter"
-        assertEquals(s, app.braindump.ui.fromBlocks(app.braindump.ui.toBlocks(s)))
-        assertEquals(listOf("abc-1"), app.braindump.ui.photoIds(s))
+    private val M = app.braindump.data.PhotoMarkers
+
+    @Test fun readingSplitsAroundPhotos() {
+        val blocks = app.braindump.ui.toBlocks("before\n[[photo:abc-1|60]]\nafter")
+        assertEquals(3, blocks.size)
+        assertEquals(app.braindump.data.PhotoRef("abc-1", 60), (blocks[1] as app.braindump.ui.Block.Photo).ref)
+        assertEquals(listOf("abc-1"), app.braindump.ui.photoIds("before\n[[photo:abc-1]]\nafter"))
     }
 
-    @Test fun photoGoesWhereTheCursorIs() {
-        val w = app.braindump.ui.WriteUpState("one two")
-        val b = w.blocks[0] as app.braindump.ui.Block.Words
-        w.blocks[0] = app.braindump.ui.Block.Words(b.value.copy(selection = TextRange(3)))
-        w.focused = 0
-        w.insertPhoto("p1")
-        assertEquals("one\n[[photo:p1]]\n two", w.text())
-        w.removePhoto("p1")
-        assertEquals("one\n two", w.text())
+    @Test fun oldMarkersStillWork() = assertEquals(app.braindump.data.PhotoRef("x", 100), M.parse("[[photo:x]]"))
+    @Test fun widthIsKeptInRange() = assertEquals(25, M.parse("[[photo:x|3]]")!!.width)
+    @Test fun fullWidthHasNoNumber() = assertEquals("[[photo:x]]", app.braindump.data.PhotoRef("x", 100).marker)
+
+    @Test fun editorFormRoundTrips() {
+        val s = "Above\n[[photo:p1|60]]\nBelow\n[[photo:p2]]"
+        val (t, photos) = M.toEditor(s)
+        assertEquals("Above\n\uFFFC\nBelow\n\uFFFC", t)
+        val at = photos.toMap()
+        assertEquals(s, M.fromEditor(t) { at[it] })
     }
 
-    @Test fun photoAtEndThenTextBelow() {
-        val w = app.braindump.ui.WriteUpState("hello")
-        w.insertPhoto("p1")
-        val after = w.blocks[2] as app.braindump.ui.Block.Words
-        w.blocks[2] = app.braindump.ui.Block.Words(after.value.copy(text = "below"))
-        assertEquals("hello\n[[photo:p1]]\nbelow", w.text())
+    @Test fun photoAlwaysOnItsOwnLine() {
+        val ref = app.braindump.data.PhotoRef("p")
+        assertEquals("ab\n[[photo:p]]\ncd", M.fromEditor("ab\uFFFCcd") { ref })
     }
+
+    @Test fun unknownObjectCharIsDropped() = assertEquals("ab", M.fromEditor("a\uFFFCb") { null })
+    @Test fun plainTextDropsSizedPhotos() = assertEquals("hi\nthere", app.braindump.ui.plainText("hi\n[[photo:x|50]]\nthere"))
 
     @Test fun boldWrapsAndUnwraps() {
         val v = TextFieldValue("make this bold", TextRange(5, 9))
@@ -80,4 +84,92 @@ class WriteUpTest {
         assertEquals("my_file_name", app.braindump.ui.styled("my_file_name", androidx.compose.ui.graphics.Color.Black).text)
 
     @Test fun plainTextDropsPhotos() = assertEquals("hi\nthere", app.braindump.ui.plainText("hi\n[[photo:x]]\nthere"))
+}
+
+class EditHistoryTest {
+    private val ins = app.braindump.ui.EditHistory.Kind.Insert
+    private val del = app.braindump.ui.EditHistory.Kind.Delete
+
+    @Test fun typingBurstIsOneStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(ins, 100) { "a" }
+        h.record(ins, 200) { "ab" }
+        assertEquals("", h.undo("abc"))
+        assertEquals(false, h.canUndo)
+        assertEquals("abc", h.redo(""))
+    }
+
+    @Test fun pauseStartsNewStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(ins, 5000) { "hello" }
+        assertEquals("hello", h.undo("hello world"))
+        assertEquals("", h.undo("hello"))
+    }
+
+    @Test fun deletingAfterTypingIsNewStep() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.record(ins, 0) { "" }
+        h.record(del, 100) { "abc" }
+        assertEquals("abc", h.undo("ab"))
+    }
+
+    @Test fun checkpointClearsRedo() {
+        val h = app.braindump.ui.EditHistory<String>()
+        h.checkpoint("a")
+        h.undo("b")
+        assertEquals(true, h.canRedo)
+        h.checkpoint("a")
+        assertEquals(false, h.canRedo)
+    }
+}
+
+class CropTest {
+    private val C = app.braindump.data.CropRect
+
+    @Test fun squareOnLandscapeIsCentred() {
+        val c = C.fit(1f, 4f / 3f)
+        assertEquals(0.125f, c.l, 0.001f); assertEquals(0.875f, c.r, 0.001f)
+        assertEquals(0f, c.t, 0.001f); assertEquals(1f, c.b, 0.001f)
+    }
+
+    @Test fun freeCornerDragStaysInside() {
+        val c = C.Full.dragged(app.braindump.data.CropRect.Corner.TopLeft, -0.5f, 0.2f)
+        assertEquals(0f, c.l, 0.001f); assertEquals(0.2f, c.t, 0.001f)
+    }
+
+    @Test fun cropNeverGetsTiny() {
+        val c = C.Full.dragged(app.braindump.data.CropRect.Corner.BottomRight, -2f, -2f)
+        assertEquals(C.MIN, c.width, 0.001f); assertEquals(C.MIN, c.height, 0.001f)
+    }
+
+    @Test fun lockedShapeKeepsItsRatio() {
+        val photo = 4f / 3f
+        val c = C.fit(1f, photo).dragged(app.braindump.data.CropRect.Corner.BottomRight, -0.2f, 0f, 1f, photo)
+        // Square in pixels: width × 4 == height × 3.
+        assertEquals(c.width * 4f, c.height * 3f, 0.001f)
+    }
+
+    @Test fun movingStopsAtTheEdge() {
+        val c = app.braindump.data.CropRect(0.2f, 0.2f, 0.6f, 0.6f).moved(1f, -1f)
+        assertEquals(1f, c.r, 0.001f); assertEquals(0f, c.t, 0.001f)
+    }
+}
+
+class HeatTest {
+    private fun heat(m: Int, notes: String, title: String = "") = app.braindump.ui.dayHeat(m, notes, title)
+
+    @Test fun emptyDayIsCold() = assertEquals(0, heat(0, ""))
+    @Test fun momentsStillCount() = assertEquals(3, heat(3, ""))
+    @Test fun aFewLinesAreLight() = assertEquals(1, heat(0, "Tired today, slept early."))
+    @Test fun titleAloneCounts() = assertEquals(1, heat(0, "", "Rainy Sunday"))
+
+    @Test fun aLongBrainDumpIsWarmest() {
+        val dump = List(320) { "word" }.joinToString(" ")
+        assertEquals(5, heat(0, dump))
+    }
+
+    @Test fun photosAddWarmth() = assertEquals(3, heat(0, "Beach day.\n[[photo:a]]\n[[photo:b|60]]"))
+    @Test fun markersAreNotWords() = assertEquals(1, heat(0, "**ok** ==fine=="))
 }
