@@ -152,7 +152,7 @@ class CropTest {
     }
 
     @Test fun movingStopsAtTheEdge() {
-        val c = C(0.2f, 0.2f, 0.6f, 0.6f).moved(1f, -1f)
+        val c = app.braindump.data.CropRect(0.2f, 0.2f, 0.6f, 0.6f).moved(1f, -1f)
         assertEquals(1f, c.r, 0.001f); assertEquals(0f, c.t, 0.001f)
     }
 }
