@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
@@ -91,6 +92,7 @@ class WriteUpController {
     fun insertPhoto(id: String) { view?.insertPhoto(id) }
     fun resizeSelected(width: Int) { view?.resizeSelected(width) }
     fun removeSelectedPhoto() { view?.removeSelectedPhoto() }
+    fun replacePhoto(oldId: String, newId: String) { view?.replacePhoto(oldId, newId) }
     fun selectPhotoAt(index: Int) { view?.selectPhotoAt(index) }
     fun selectAll() { view?.let { it.requestFocus(); it.selectAll() } }
 }
@@ -206,7 +208,7 @@ fun WriteUpReader(notes: String, photos: List<Attachment>, repo: Repository, sty
 }
 
 @Composable
-private fun BarButton(onClick: () -> Unit, enabled: Boolean = true, size: Int = 40, content: @Composable () -> Unit) =
+internal fun BarButton(onClick: () -> Unit, enabled: Boolean = true, size: Int = 40, content: @Composable () -> Unit) =
     Box(
         Modifier.size(size.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -238,9 +240,9 @@ fun FormatBar(
     }
 }
 
-/** Shown while a photo is selected: pick a size (or drag its corner), save it to the phone, or take it out. */
+/** Shown while a photo is selected: pick a size (or drag its corner), crop it, save it to the phone, or take it out. */
 @Composable
-fun PhotoBar(width: Int, onSize: (Int) -> Unit, onSave: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+fun PhotoBar(width: Int, onSize: (Int) -> Unit, onSave: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier, onCrop: () -> Unit = {}) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(
         modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 4.dp),
@@ -258,6 +260,7 @@ fun PhotoBar(width: Int, onSize: (Int) -> Unit, onSave: () -> Unit, onRemove: ()
             }
         }
         Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(ink.copy(alpha = 0.14f)))
+        BarButton(onCrop) { Icon(Icons.Rounded.Crop, "Crop photo", tint = ink, modifier = Modifier.size(20.dp)) }
         BarButton(onSave) { Icon(Icons.Rounded.Download, "Save photo to phone", tint = ink, modifier = Modifier.size(20.dp)) }
         BarButton(onRemove) { Icon(Icons.Rounded.DeleteOutline, "Take photo out", tint = ink, modifier = Modifier.size(20.dp)) }
     }

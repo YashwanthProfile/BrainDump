@@ -44,9 +44,13 @@ fun JournalScreen(repo: Repository, onOpenMonth: (String) -> Unit, onSearch: () 
     val due = remember(threads, threadNotes) { dueThreads(threads.filterNot { it.hidden }, threadNotes) }
     val counts by repo.entryCounts("0000-01-01", "9999-12-31").collectAsStateWithLifecycle(emptyList())
     val days by repo.daysBetween("0000-01-01", "9999-12-31").collectAsStateWithLifecycle(emptyList())
+    // How full each day is: moments, plus what you wrote and the photos in it.
     val byDate = remember(counts, days) {
-        counts.associate { it.date to it.n } +
-            days.filter { (it.notes.isNotBlank() || it.title.isNotBlank()) && counts.none { c -> c.date == it.date } }.associate { it.date to 1 }
+        val moments = counts.associate { it.date to it.n }
+        val written = days.associateBy { it.date }
+        (moments.keys + written.keys).associateWith { d ->
+            dayHeat(moments[d] ?: 0, written[d]?.notes.orEmpty(), written[d]?.title.orEmpty())
+        }.filterValues { it > 0 }
     }
 
     var showSettings by remember { mutableStateOf(false) }

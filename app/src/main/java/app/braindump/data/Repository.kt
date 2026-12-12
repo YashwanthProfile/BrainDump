@@ -170,6 +170,27 @@ class Repository private constructor(private val context: Context) {
         db.attachments().upsert(Attachment(id = newId, ownerType = "day", ownerId = date, filePath = "media/$name", mime = src.mime))
     }
 
+    /**
+     * Crops a day photo into a new photo (the original is set aside like any removed photo, so undo
+     * brings it back). Returns the new photo's id.
+     */
+    suspend fun cropPhoto(a: Attachment, crop: CropRect, date: String): String? = withContext(Dispatchers.IO) {
+        val full = app.braindump.ui.WriteUpEditText.decode(fileFor(a), 4096) ?: return@withContext null
+        val x = (crop.l * full.width).toInt().coerceIn(0, full.width - 1)
+        val y = (crop.t * full.height).toInt().coerceIn(0, full.height - 1)
+        val w = (crop.width * full.width).toInt().coerceIn(1, full.width - x)
+        val h = (crop.height * full.height).toInt().coerceIn(1, full.height - y)
+        val cut = android.graphics.Bitmap.createBitmap(full, x, y, w, h)
+        val png = a.mime.endsWith("png")
+        val name = "${newId()}.${if (png) "png" else "jpg"}"
+        File(File(context.filesDir, "media").apply { mkdirs() }, name).outputStream().use {
+            cut.compress(if (png) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG, 92, it)
+        }
+        val n = Attachment(ownerType = "day", ownerId = date, filePath = "media/$name", mime = if (png) "image/png" else "image/jpeg")
+        db.attachments().upsert(n)
+        n.id
+    }
+
     /** Photos taken out of a write-up more than [days] days ago are deleted for good. */
     suspend fun purgeRemovedPhotos(days: Int = 30) = withContext(Dispatchers.IO) {
         db.attachments().removedBefore(System.currentTimeMillis() - days * 86_400_000L).forEach { deletePhoto(it) }

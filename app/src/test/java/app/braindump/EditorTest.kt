@@ -107,4 +107,13 @@ class EditorTest {
         a.onTextContextMenuItem(android.R.id.paste)
         assertEquals("Look:\n[[photo:mine|80]]", a.stored())
     }
+
+    @Test fun croppedPhotoReplacesTheOriginalAndUndoBringsItBack() {
+        val a = editor(day)
+        a.selectPhotoAt(0)
+        a.replacePhoto("p1", "p1-cropped")
+        assertTrue(a.stored().contains("[[photo:p1-cropped|60]]"))
+        a.undo()
+        assertEquals(day, a.stored())
+    }
 }

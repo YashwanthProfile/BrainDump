@@ -117,6 +117,7 @@ class ScreenshotTest {
         var mode by mutableStateOf(ThemeMode.LIGHT)
         var screen by mutableStateOf("journal")
         var editor: WriteUpController? = null
+        val cropSample = android.graphics.BitmapFactory.decodeFile(samplePhoto().path)
         compose.setContent {
             BrainDumpTheme(mode) {
                 androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
@@ -133,12 +134,13 @@ class ScreenshotTest {
                         "thread-empty" -> ThreadScreen(repo, emptyId, {})
                         "thread-empty-edit" -> ThreadScreen(repo, emptyId, {}, startEditing = true)
                         "search" -> SearchScreen(repo, {}, {}, initialQuery = "lake")
+                        "crop" -> CropEditor(cropSample, {}, {})
                         "day-edit", "day-edit-photo", "day-edit-all" -> DayScreen(repo, yesterday, {}, startEditing = true, editorHook = { editor = it })
                     }
                 }
             }
         }
-        val shots = listOf("journal", "month", "day", "day-edit", "day-edit-photo", "day-edit-all", "search", "threads", "threads-hidden", "threads-select", "new-thread", "thread", "thread-edit", "thread-empty", "thread-empty-edit")
+        val shots = listOf("journal", "month", "day", "day-edit", "day-edit-photo", "day-edit-all", "crop", "search", "threads", "threads-hidden", "threads-select", "new-thread", "thread", "thread-edit", "thread-empty", "thread-empty-edit")
         for (m in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             for (s in shots) {
                 if (s == "threads-hidden") app.braindump.ui.HiddenLock.unlocked = true

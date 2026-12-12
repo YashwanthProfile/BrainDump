@@ -124,3 +124,52 @@ class EditHistoryTest {
         assertEquals(false, h.canRedo)
     }
 }
+
+class CropTest {
+    private val C = app.braindump.data.CropRect
+
+    @Test fun squareOnLandscapeIsCentred() {
+        val c = C.fit(1f, 4f / 3f)
+        assertEquals(0.125f, c.l, 0.001f); assertEquals(0.875f, c.r, 0.001f)
+        assertEquals(0f, c.t, 0.001f); assertEquals(1f, c.b, 0.001f)
+    }
+
+    @Test fun freeCornerDragStaysInside() {
+        val c = C.Full.dragged(app.braindump.data.CropRect.Corner.TopLeft, -0.5f, 0.2f)
+        assertEquals(0f, c.l, 0.001f); assertEquals(0.2f, c.t, 0.001f)
+    }
+
+    @Test fun cropNeverGetsTiny() {
+        val c = C.Full.dragged(app.braindump.data.CropRect.Corner.BottomRight, -2f, -2f)
+        assertEquals(C.MIN, c.width, 0.001f); assertEquals(C.MIN, c.height, 0.001f)
+    }
+
+    @Test fun lockedShapeKeepsItsRatio() {
+        val photo = 4f / 3f
+        val c = C.fit(1f, photo).dragged(app.braindump.data.CropRect.Corner.BottomRight, -0.2f, 0f, 1f, photo)
+        // Square in pixels: width × 4 == height × 3.
+        assertEquals(c.width * 4f, c.height * 3f, 0.001f)
+    }
+
+    @Test fun movingStopsAtTheEdge() {
+        val c = C(0.2f, 0.2f, 0.6f, 0.6f).moved(1f, -1f)
+        assertEquals(1f, c.r, 0.001f); assertEquals(0f, c.t, 0.001f)
+    }
+}
+
+class HeatTest {
+    private fun heat(m: Int, notes: String, title: String = "") = app.braindump.ui.dayHeat(m, notes, title)
+
+    @Test fun emptyDayIsCold() = assertEquals(0, heat(0, ""))
+    @Test fun momentsStillCount() = assertEquals(3, heat(3, ""))
+    @Test fun aFewLinesAreLight() = assertEquals(1, heat(0, "Tired today, slept early."))
+    @Test fun titleAloneCounts() = assertEquals(1, heat(0, "", "Rainy Sunday"))
+
+    @Test fun aLongBrainDumpIsWarmest() {
+        val dump = List(320) { "word" }.joinToString(" ")
+        assertEquals(5, heat(0, dump))
+    }
+
+    @Test fun photosAddWarmth() = assertEquals(3, heat(0, "Beach day.\n[[photo:a]]\n[[photo:b|60]]"))
+    @Test fun markersAreNotWords() = assertEquals(1, heat(0, "**ok** ==fine=="))
+}

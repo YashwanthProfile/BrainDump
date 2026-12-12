@@ -382,6 +382,18 @@ class WriteUpEditText(context: Context) : EditText(context) {
         changed()
     }
 
+    /** Swaps a photo for another one (e.g. its cropped copy), keeping its place and size. One undo step. */
+    fun replacePhoto(oldId: String, newId: String) {
+        val e = editableText
+        val span = selectedSpan()?.takeIf { it.ref.id == oldId }
+            ?: e.getSpans(0, e.length, PhotoSpan::class.java).sortedBy { e.getSpanStart(it) }.firstOrNull { it.ref.id == oldId }
+            ?: return
+        history.checkpoint(snap())
+        span.ref = span.ref.copy(id = newId)
+        reflowPhotos()
+        changed()
+    }
+
     fun removeSelectedPhoto() {
         val span = selectedSpan() ?: return
         history.checkpoint(snap())

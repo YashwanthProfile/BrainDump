@@ -102,6 +102,19 @@ fun DotGrid(rows: List<Pair<String, List<Boolean?>>>, columns: List<String>, col
 }
 
 /** A month drawn as small rounded squares, Monday first. Brighter squares mean more was written that day. */
+/**
+ * How "warm" a day looks on the month squares. Each moment counts 1. Writing counts too, so a day you
+ * only wrote about isn't shown as cold: any writing is 1, plus 1 for every 75 words, plus 1 per photo
+ * in the write-up. A title alone counts 1. 1–2 is light, 3–4 warm, 5 or more the warmest.
+ */
+fun dayHeat(moments: Int, notes: String, title: String): Int {
+    val words = plainText(notes).split(Regex("\\s+")).count { w -> w.any { it.isLetterOrDigit() } }
+    val photos = app.braindump.data.PhotoMarkers.refs(notes).size
+    val writing = if (words == 0) 0 else 1 + words / 75
+    val named = if (words == 0 && photos == 0 && title.isNotBlank()) 1 else 0
+    return moments + writing + photos + named
+}
+
 @Composable
 fun PixelMonth(month: YearMonth, counts: Map<String, Int>, color: Color, modifier: Modifier = Modifier, cell: Int = 14) {
     val offset = month.atDay(1).dayOfWeek.value - 1

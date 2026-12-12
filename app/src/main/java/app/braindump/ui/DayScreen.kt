@@ -81,6 +81,7 @@ fun DayScreen(
     var addMenu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Attachment?>(null) }
     var savingPhoto by remember { mutableStateOf<Attachment?>(null) }
+    var cropping by remember { mutableStateOf<Attachment?>(null) }
 
     // Title and write-up are edited locally and saved shortly after typing pauses.
     var title by remember { mutableStateOf<String?>(null) }
@@ -269,6 +270,7 @@ fun DayScreen(
                         onSize = { editor.resizeSelected(it) },
                         onSave = { allNotePhotos.orEmpty().firstOrNull { it.id == ref.id }?.let { startSave(it) } },
                         onRemove = { editor.removeSelectedPhoto() },
+                        onCrop = { cropping = allNotePhotos.orEmpty().firstOrNull { it.id == ref.id } },
                     )
                     Spacer(Modifier.height(10.dp))
                 }
@@ -323,6 +325,17 @@ fun DayScreen(
         ) { text, details, minute ->
             scope.launch { repo.saveEntry(Entry(date = date, happenedAt = Dates.at(date, minute), text = text.trim(), details = details.trim())) }
             adding = false
+        }
+    }
+    cropping?.let { p ->
+        CropDialog(repo.fileFor(p), onCancel = { cropping = null }) { rect ->
+            cropping = null
+            if (rect != app.braindump.data.CropRect.Full) scope.launch {
+                // The crop is a new photo; the original is kept aside, so Undo brings it back.
+                val id = repo.cropPhoto(p, rect, date)
+                if (id != null) editor.replacePhoto(p.id, id)
+                else Toast.makeText(context, "Couldn't crop this photo", Toast.LENGTH_LONG).show()
+            }
         }
     }
     viewing?.let { p ->
