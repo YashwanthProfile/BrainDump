@@ -244,6 +244,30 @@ fun MonthScreen(repo: Repository, ym: String, onBack: () -> Unit, onOpenDay: (St
                 }
             })
         }
+        // The month as a calendar: photo days show their photo, the rest how full they were.
+        item {
+            val heat = remember(entries, notes) {
+                val moments = byDay.mapValues { it.value.size }
+                (moments.keys + notes.map { it.date }).associateWith { d ->
+                    val day = notes.firstOrNull { it.date == d }
+                    dayHeat(moments[d] ?: 0, day?.notes.orEmpty(), day?.title.orEmpty())
+                }
+            }
+            val pics = remember(photos, notes) {
+                photos.groupBy { it.ownerId }.mapValues { (d, list) ->
+                    // In the order they sit in the write-up, then any others.
+                    val order = app.braindump.data.PhotoMarkers.ids(notes.firstOrNull { it.date == d }?.notes.orEmpty())
+                    list.sortedBy { a -> order.indexOf(a.id).let { if (it < 0) Int.MAX_VALUE else it } }.map { repo.fileFor(it) }
+                }
+            }
+            MonthCalendar(month, heat, pics, onOpenDay, Modifier.padding(horizontal = 26.dp).padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), horizontalArrangement = Arrangement.Center) {
+                repeat(3) {
+                    Box(Modifier.padding(horizontal = 6.dp).size(4.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)))
+                }
+            }
+        }
         if (dates.isEmpty()) item { EmptyNote("Nothing written this month.") }
         items(dates, key = { it }) { date ->
             val d = LocalDate.parse(date)

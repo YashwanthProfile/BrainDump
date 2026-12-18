@@ -84,6 +84,12 @@ class ScreenshotTest {
         ).forEach { (back, text) -> repo.saveThreadNote(app.braindump.data.ThreadNote(threadId = big.id, at = at(today.minusDays(back.toLong()), 21), text = text)) }
         repo.saveThread(app.braindump.data.LifeThread(title = "Changing careers", hidden = true, createdAt = at(today.minusDays(40), 21)))
         repo.startThread("Selling the car", "Cycling to work instead. Worth it if I still like it after the rainy season.", "")
+        // A few days with photos, so the month calendar shows them.
+        listOf(2 to 0xFF2F7FA3.toInt(), 5 to 0xFF4E7A55.toInt(), 9 to 0xFFB98E6A.toInt()).forEach { (back, tint) ->
+            val d = today.minusDays(back.toLong()).toString()
+            val id = repo.addDayPhoto(d, android.net.Uri.fromFile(samplePhoto(tint, "p$back.jpg")))!!
+            repo.saveDayNotes(d, "A good walk.\n[[photo:$id]]")
+        }
         // A day with no moments, only a long write-up: it should still look full.
         val dump = today.minusDays(3).toString()
         repo.saveDayNotes(dump, List(40) { "Couldn't sleep, so I wrote everything down: work, home, the plan for next week." }.joinToString(" "))
@@ -95,7 +101,7 @@ class ScreenshotTest {
     }
 
     /** A made-up "photo" (a sunset), drawn here so no real picture is needed. */
-    private fun samplePhoto(): java.io.File {
+    private fun samplePhoto(ground: Int = 0xFF2B3A55.toInt(), name: String = "sunset.jpg"): java.io.File {
         val w = 1200; val h = 900
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
@@ -104,9 +110,9 @@ class ScreenshotTest {
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = null
         p.color = 0xFFFFE3A3.toInt(); c.drawCircle(w * 0.62f, h * 0.62f, 110f, p)
-        p.color = 0xFF2B3A55.toInt(); c.drawRect(0f, h * 0.7f, w.toFloat(), h.toFloat(), p)
+        p.color = ground; c.drawRect(0f, h * 0.7f, w.toFloat(), h.toFloat(), p)
         p.color = 0x55FFE3A3; c.drawRect(w * 0.5f, h * 0.72f, w * 0.74f, h * 0.74f, p); c.drawRect(w * 0.54f, h * 0.77f, w * 0.7f, h * 0.785f, p)
-        val f = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "sunset.jpg")
+        val f = java.io.File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, name)
         f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
         return f
     }
