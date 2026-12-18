@@ -244,15 +244,44 @@ fun MonthScreen(repo: Repository, ym: String, onBack: () -> Unit, onOpenDay: (St
                 }
             })
         }
+        // The month as a calendar: photo days show their photo, the rest how full they were.
+        item {
+            val heat = remember(entries, notes) {
+                val moments = byDay.mapValues { it.value.size }
+                (moments.keys + notes.map { it.date }).associateWith { d ->
+                    val day = notes.firstOrNull { it.date == d }
+                    dayHeat(moments[d] ?: 0, day?.notes.orEmpty(), day?.title.orEmpty())
+                }
+            }
+            val pics = remember(photos, notes) {
+                photos.groupBy { it.ownerId }.mapValues { (d, list) ->
+                    // In the order they sit in the write-up, then any others.
+                    val order = app.braindump.data.PhotoMarkers.ids(notes.firstOrNull { it.date == d }?.notes.orEmpty())
+                    list.sortedBy { a -> order.indexOf(a.id).let { if (it < 0) Int.MAX_VALUE else it } }.map { repo.fileFor(it) }
+                }
+            }
+            MonthCalendar(month, heat, pics, onOpenDay, Modifier.padding(horizontal = 26.dp).padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), horizontalArrangement = Arrangement.Center) {
+                repeat(3) {
+                    Box(Modifier.padding(horizontal = 6.dp).size(4.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)))
+                }
+            }
+        }
         if (dates.isEmpty()) item { EmptyNote("Nothing written this month.") }
         items(dates, key = { it }) { date ->
             val d = LocalDate.parse(date)
             val n = byDay[date].orEmpty().size
-            val title = notes.firstOrNull { it.date == date }?.title.orEmpty()
+            val day = notes.firstOrNull { it.date == date }
+            val title = day?.title.orEmpty()
+            val words = wordCount(day?.notes.orEmpty())
+            val pics = app.braindump.data.PhotoMarkers.refs(day?.notes.orEmpty()).size
+            // The date carries the day's warmth, in the same steps as the month squares: pale for a line or two, full coral for a full day.
+            val heat = dayHeat(n, day?.notes.orEmpty(), title).coerceAtLeast(1)
             SoftCard(onClick = { onOpenDay(date) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(52.dp)) {
-                        Text("${d.dayOfMonth}", style = MaterialTheme.typography.displaySmall, color = Hues.Journal)
+                        Text("${d.dayOfMonth}", style = MaterialTheme.typography.displaySmall, color = heatColor(heat, Hues.Journal))
                         Text(d.format(weekday), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.width(16.dp))
@@ -262,7 +291,7 @@ fun MonthScreen(repo: Repository, ym: String, onBack: () -> Unit, onOpenDay: (St
                         } else {
                             Text("Untitled", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                         }
-                        if (n > 0) Text("$n ${if (n == 1) "moment" else "moments"}", style = QuietText)
+                        daySummary(n, words, pics)?.let { Text(it, style = QuietText) }
                     }
                 }
             }
@@ -270,6 +299,13 @@ fun MonthScreen(repo: Repository, ym: String, onBack: () -> Unit, onOpenDay: (St
         item { Gap(24) }
     }
 }
+
+/** "3 moments · 420 words · 2 photos", leaving out what's zero. Null for an empty day. */
+fun daySummary(moments: Int, words: Int, photos: Int): String? = listOfNotNull(
+    moments.takeIf { it > 0 }?.let { "$it ${if (it == 1) "moment" else "moments"}" },
+    words.takeIf { it > 0 }?.let { "$it ${if (it == 1) "word" else "words"}" },
+    photos.takeIf { it > 0 }?.let { "$it ${if (it == 1) "photo" else "photos"}" },
+).joinToString("  ·  ").ifEmpty { null }
 
 /** A calendar for opening any day up to today. Future days can't be picked. */
 @Composable
