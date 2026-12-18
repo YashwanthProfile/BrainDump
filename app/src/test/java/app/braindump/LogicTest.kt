@@ -173,3 +173,9 @@ class HeatTest {
     @Test fun photosAddWarmth() = assertEquals(3, heat(0, "Beach day.\n[[photo:a]]\n[[photo:b|60]]"))
     @Test fun markersAreNotWords() = assertEquals(1, heat(0, "**ok** ==fine=="))
 }
+
+class DaySummaryTest {
+    @Test fun leavesOutZeros() = assertEquals("120 words  ·  1 photo", app.braindump.ui.daySummary(0, 120, 1))
+    @Test fun allThree() = assertEquals("1 moment  ·  2 words  ·  3 photos", app.braindump.ui.daySummary(1, 2, 3))
+    @Test fun emptyIsNull() = assertEquals(null, app.braindump.ui.daySummary(0, 0, 0))
+}

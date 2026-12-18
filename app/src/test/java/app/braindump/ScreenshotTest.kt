@@ -84,6 +84,10 @@ class ScreenshotTest {
         ).forEach { (back, text) -> repo.saveThreadNote(app.braindump.data.ThreadNote(threadId = big.id, at = at(today.minusDays(back.toLong()), 21), text = text)) }
         repo.saveThread(app.braindump.data.LifeThread(title = "Changing careers", hidden = true, createdAt = at(today.minusDays(40), 21)))
         repo.startThread("Selling the car", "Cycling to work instead. Worth it if I still like it after the rainy season.", "")
+        // A day with no moments, only a long write-up: it should still look full.
+        val dump = today.minusDays(3).toString()
+        repo.saveDayNotes(dump, List(40) { "Couldn't sleep, so I wrote everything down: work, home, the plan for next week." }.joinToString(" "))
+        repo.saveDayTitle(dump, "Late-night brain dump")
         repo.saveDayTitle(y.toString(), "The calm morning")
         repo.saveDayTitle(today.minusDays(2).toString(), "River walk and a long talk")
         repo.saveDayTitle(today.minusDays(5).toString(), "Finally done")
