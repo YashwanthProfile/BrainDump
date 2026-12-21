@@ -213,10 +213,38 @@ fun JournalScreen(repo: Repository, onOpenMonth: (String) -> Unit, onSearch: () 
     }
 }
 
-/** One month as a column of day tiles, newest first. Only days with something in them appear. */
+/**
+ * A month's page. Swipe sideways to go to the month before or after, like turning pages:
+ * pull the page to the right for the previous month, to the left for the next one.
+ * It goes from your first written month up to this month.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MonthScreen(repo: Repository, ym: String, onBack: () -> Unit, onOpenDay: (String) -> Unit) {
-    val month = remember(ym) { YearMonth.parse(ym) }
+    val start = remember(ym) { YearMonth.parse(ym) }
+    val counts by repo.entryCounts("0000-01-01", "9999-12-31").collectAsStateWithLifecycle(null)
+    val days by repo.daysBetween("0000-01-01", "9999-12-31").collectAsStateWithLifecycle(null)
+    // Wait for the first read, so the pages don't shift under you once it arrives.
+    if (counts == null || days == null) return
+    val bounds = remember(start) {
+        val written = (counts!!.map { it.date } + days!!.map { it.date }).map { YearMonth.parse(it.take(7)) }
+        val first = (written + start).min()
+        val last = maxOf(YearMonth.now(), start)
+        first to last
+    }
+    val (first, last) = bounds
+    val pageCount = (java.time.temporal.ChronoUnit.MONTHS.between(first, last) + 1).toInt()
+    val pager = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = java.time.temporal.ChronoUnit.MONTHS.between(first, start).toInt(),
+    ) { pageCount }
+    androidx.compose.foundation.pager.HorizontalPager(pager, key = { it }, modifier = Modifier.fillMaxSize()) { page ->
+        MonthPage(repo, first.plusMonths(page.toLong()), onBack, onOpenDay)
+    }
+}
+
+/** One month: the calendar, then its days, newest first. Only days with something in them appear in the list. */
+@Composable
+private fun MonthPage(repo: Repository, month: YearMonth, onBack: () -> Unit, onOpenDay: (String) -> Unit) {
     val from = month.atDay(1).toString()
     val to = month.atEndOfMonth().toString()
     val entries by repo.entriesBetween(from, to).collectAsStateWithLifecycle(emptyList())
