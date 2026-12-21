@@ -108,12 +108,23 @@ fun DotGrid(rows: List<Pair<String, List<Boolean?>>>, columns: List<String>, col
  * in the write-up. A title alone counts 1. 1–2 is light, 3–4 warm, 5 or more the warmest.
  */
 fun dayHeat(moments: Int, notes: String, title: String): Int {
-    val words = plainText(notes).split(Regex("\\s+")).count { w -> w.any { it.isLetterOrDigit() } }
+    val words = wordCount(notes)
     val photos = app.braindump.data.PhotoMarkers.refs(notes).size
     val writing = if (words == 0) 0 else 1 + words / 75
     val named = if (words == 0 && photos == 0 && title.isNotBlank()) 1 else 0
     return moments + writing + photos + named
 }
+
+/** The colour for a day's warmth: the same four steps everywhere (month squares, the month's list of days). */
+fun heatColor(heat: Int, color: Color): Color = when {
+    heat <= 0 -> color.copy(alpha = 0.10f)
+    heat <= 2 -> color.copy(alpha = 0.45f)
+    heat <= 4 -> color.copy(alpha = 0.75f)
+    else -> color
+}
+
+/** Words in a write-up, without photo or style markers. */
+fun wordCount(notes: String): Int = plainText(notes).split(Regex("\\s+")).count { w -> w.any { it.isLetterOrDigit() } }
 
 @Composable
 fun PixelMonth(month: YearMonth, counts: Map<String, Int>, color: Color, modifier: Modifier = Modifier, cell: Int = 14) {
@@ -126,13 +137,7 @@ fun PixelMonth(month: YearMonth, counts: Map<String, Int>, color: Color, modifie
                 for (d in 0 until 7) {
                     val day = w * 7 + d - offset + 1
                     val bg = if (day < 1 || day > month.lengthOfMonth()) Color.Transparent else {
-                        val n = counts[month.atDay(day).toString()] ?: 0
-                        when {
-                            n == 0 -> color.copy(alpha = 0.10f)
-                            n <= 2 -> color.copy(alpha = 0.45f)
-                            n <= 4 -> color.copy(alpha = 0.75f)
-                            else -> color
-                        }
+                        heatColor(counts[month.atDay(day).toString()] ?: 0, color)
                     }
                     Box(Modifier.size(cell.dp).clip(RoundedCornerShape(4.dp)).background(bg))
                 }
